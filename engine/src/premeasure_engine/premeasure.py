@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .callidus import read_calback, read_est
-from .callidus.calback_writer import encode_tiff, render_pdf_page, sheet_extents, write_calback
+from .callidus.calback_writer import encode_tiff, render_pdf_page, sheet_extents, write_calback_sheets
 from .callidus.job_writer import build_job, check_rooms
 from .callidus.material_writer import NewProduct, extend_template
 from .drawing import Legend, LegendEntry, Room, find_rooms, read_drawing, read_legend
@@ -330,6 +330,7 @@ class Outputs:
     written_m2: float
     left_out: list[Room] = field(default_factory=list)
     quantities: Path | None = None
+    more_reviews: list[Path] = field(default_factory=list)  # one per later sheet, in a combined job
 
 
 def write_outputs(
@@ -348,42 +349,103 @@ def write_outputs(
     to the job, each copying the settings of a product already in it);
     finishes not mapped are left out. ``skirting_products`` does the same for
     skirting put on room edges."""
+    return write_combined([Part(a, finish_products, skirting_products)], starter_est, calback_template,
+                          out_dir, name, new_products, wastage)
+
+
+@dataclass
+class Part:
+    """One drawing going into a Callidus job, with its own product choices."""
+
+    analysis: Analysis
+    finish_products: dict[str, str]
+    skirting_products: dict[str, str]
+    label: str = ""
+
+
+def _shifted(rooms: list[Room], dx: float) -> list[Room]:
+    """Copies of the rooms moved dx metres to the right (a later sheet in the job)."""
+    import dataclasses
+
+    from shapely.affinity import translate
+
+    if not dx:
+        return rooms
+    return [dataclasses.replace(r, geom=translate(r.geom, dx, 0.0), vertices=[(x + dx, y) for x, y in r.vertices])
+            for r in rooms]
+
+
+def write_combined(
+    parts: list[Part],
+    starter_est: str | Path,
+    calback_template: str | Path,
+    out_dir: str | Path,
+    name: str,
+    new_products: list[NewProduct] | None = None,
+    wastage: dict[str, float | None] | None = None,
+) -> Outputs:
+    """Write one Callidus job holding several drawings, one sheet each, laid
+    side by side as Callidus does (Crean's Knockanean job: ground floor, then
+    first floor to its right). Each drawing keeps its own product choices.
+    With one part this is the ordinary one-drawing job."""
     template, index = extend_template(starter_est, list(new_products or []))
-    unknown = [p for p in list(finish_products.values()) + list(skirting_products.values()) if p not in index]
+    wanted = [p for part in parts for p in list(part.finish_products.values()) + list(part.skirting_products.values())]
+    unknown = [p for p in wanted if p not in index]
     if unknown:
         raise ValueError(f"not in the starter file: {', '.join(sorted(set(unknown)))}")
-    fmap = {code: index[p] for code, p in finish_products.items()}
-    smap = {code: index[p] for code, p in skirting_products.items()}
 
-    written, left_out = to_records(a.rooms, fmap, smap)
-    records = [w.record for w in written]
-    check_rooms(records, set(index.values()))
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    records, sheets, totals, all_written, all_left = [], [], {}, [], []
+    names_used: set[str] = set()
+    dx = 0.0
+    for i, part in enumerate(parts):
+        a = part.analysis
+        fmap = {code: index[p] for code, p in part.finish_products.items()}
+        smap = {code: index[p] for code, p in part.skirting_products.items()}
+        written, left_out = to_records(_shifted(a.rooms, dx), fmap, smap)
+        for w in written:  # room names stay unique across sheets
+            if w.record.name in names_used:
+                w.record.name = w.name = f"{w.record.name} (sheet {i + 1})"
+            names_used.add(w.record.name)
+        records += [w.record for w in written]
+        all_written.append((part, written))
+        all_left += left_out
+        for product, (unit, q) in quantities([w.room for w in written], part.finish_products,
+                                             part.skirting_products).items():
+            totals[product] = (unit, totals.get(product, (unit, 0.0))[1] + q)
+        img = _page_image(a, BACKGROUND_DPI, bilevel=True)
+        x0, y_top, x1, y_bottom = sheet_extents(img.width, img.height, BACKGROUND_DPI, a.scale)
+        sheets.append((encode_tiff(img, dpi=BACKGROUND_DPI), (x0 + dx, y_top, x1 + dx, y_bottom)))
+        dx += x1 - x0
+    check_rooms(records, set(index.values()))
 
     est_path = out_dir / f"{name}.est"
     est_path.write_bytes(build_job(template, records))
     back = read_est(est_path)  # fails loudly if we wrote something we cannot read back
     if {m.name: m.index for m in back.materials} != index or len(back.rooms) != len(records):
         raise ValueError("the written file does not read back as written")
-
-    img = _page_image(a, BACKGROUND_DPI, bilevel=True)
     calback_path = Path(str(est_path) + ".CalBack")
-    write_calback(calback_template, calback_path, encode_tiff(img, dpi=BACKGROUND_DPI),
-                  sheet_extents(img.width, img.height, BACKGROUND_DPI, a.scale))
+    write_calback_sheets(calback_template, calback_path, sheets)
 
-    names = {id(w.room): w.name for w in written}
-    review = out_dir / f"{name} - review.csv"
-    review.write_text(_review_csv(a, names, finish_products), encoding="utf-8-sig")
+    many = len(parts) > 1
     readme = out_dir / "READ ME FIRST.txt"
-    readme.write_text(_readme(a, name, written, left_out, finish_products), encoding="utf-8")
-    quantities = out_dir / f"{name} - quantities.csv"
-    quantities.write_text(
-        _quantities_csv([w.room for w in written], finish_products, skirting_products, wastage or {}),
-        encoding="utf-8-sig",
-    )
-    return Outputs(est_path, calback_path, review, readme, len(written),
-                   round(sum(w.room.area for w in written), 2), left_out, quantities)
+    reviews, texts = [], []
+    for i, (part, written) in enumerate(all_written):
+        a = part.analysis
+        names = {id(w.room): w.name for w in written}
+        left = [r for r in a.rooms if r.finish is None or r.finish.code not in part.finish_products]
+        path = out_dir / (f"{name} - sheet {i + 1} - review.csv" if many else f"{name} - review.csv")
+        path.write_text(_review_csv(a, names, part.finish_products), encoding="utf-8-sig")
+        reviews.append(path)
+        heading = f"Sheet {i + 1} of {len(parts)} ({a.pdf.name})\n" if many else ""
+        texts.append(heading + _readme(a, name, written, left, part.finish_products))
+    readme.write_text(("\n\n" + "-" * 60 + "\n\n").join(texts), encoding="utf-8")
+    quantities_path = out_dir / f"{name} - quantities.csv"
+    quantities_path.write_text(_quantities_rows(totals, wastage or {}), encoding="utf-8-sig")
+    rooms_written = [w for _, ws in all_written for w in ws]
+    return Outputs(est_path, calback_path, reviews[0], readme, len(rooms_written),
+                   round(sum(w.room.area for w in rooms_written), 2), all_left, quantities_path, reviews[1:])
 
 
 def quantities(rooms: list[Room], finish_products: dict[str, str], skirting_products: dict[str, str]) -> dict:
@@ -401,10 +463,14 @@ def quantities(rooms: list[Room], finish_products: dict[str, str], skirting_prod
 
 
 def _quantities_csv(rooms, finish_products, skirting_products, wastage: dict[str, float | None]) -> str:
+    return _quantities_rows(quantities(rooms, finish_products, skirting_products), wastage)
+
+
+def _quantities_rows(totals: dict[str, tuple[str, float]], wastage: dict[str, float | None]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Product", "Unit", "Net quantity", "Wastage %", "Quantity with wastage", "Note"])
-    for product, (unit, net) in sorted(quantities(rooms, finish_products, skirting_products).items()):
+    for product, (unit, net) in sorted(totals.items()):
         pct = wastage.get(product)
         if pct is None:  # never guess an allowance
             w.writerow([product, unit, f"{net:.2f}", "not set", "",

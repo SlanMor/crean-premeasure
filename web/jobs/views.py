@@ -83,6 +83,7 @@ def project(request, pk: int):
             "project": project,
             "form": UploadDrawingsForm(),
             "schedule": project.finishes_schedule(),
+            "combined": _combined_state(project),
             "schedule_form": ScheduleForm(),
             "premeasures": [(d, len(rooms_to_check(d)) if d.summary and not d.busy else 0) for d in drawings],
             "rows": rows,
@@ -415,6 +416,22 @@ def write(request, pk: int):
     return redirect("premeasure", pk=pk)
 
 
+def _combined_state(project: Project) -> dict | None:
+    """For the tender page: the one-file-per-tender card, when the tender asks for it."""
+    if project.callidus_files != Project.CallidusFiles.COMBINED:
+        return None
+    from .tasks import combined_ready
+
+    done, waiting = combined_ready(project)
+    info = project.combined or {}
+    stale = False
+    if project.combined_output and info.get("at"):
+        sheets = info.get("sheets", [])
+        stale = [pm.title for pm in done] != sheets or any(
+            (pm.written or {}).get("at", "") > info["at"] for pm in done)
+    return {"done": done, "waiting": waiting, "info": info, "stale": stale}
+
+
 def _read_again(pm: Premeasure) -> bool:
     if pm.busy:
         return False
@@ -516,6 +533,30 @@ def _serve(field, filename: str | None = None, attachment: bool = False):
 def preview(request, pk: int):
     pm = get_object_or_404(Premeasure, pk=pk)
     return _serve(pm.preview)
+
+
+@login_required
+@require_POST
+def write_combined(request, pk: int):
+    project = get_object_or_404(Project, pk=pk)
+    from .tasks import combined_ready
+
+    done, waiting = combined_ready(project)
+    if not done:
+        messages.error(request, "Write the drawings first: the tender's file is built from the written drawings.")
+        return redirect("project", pk=pk)
+    project.combined = {"queued": True}
+    project.save(update_fields=["combined"])
+    enqueue("jobs.tasks.write_combined_job", project.pk)
+    note = f" {len(waiting)} drawing{'s are' if len(waiting) != 1 else ' is'} not written yet and will be left out." if waiting else ""
+    messages.success(request, f"Writing one Callidus file with {len(done)} sheet{'s' if len(done) != 1 else ''}.{note}")
+    return redirect("project", pk=pk)
+
+
+@login_required
+def download_combined(request, pk: int):
+    project = get_object_or_404(Project, pk=pk)
+    return _serve(project.combined_output, f"{safe_name(project.code + ' ' + project.name)}.zip", attachment=True)
 
 
 @login_required

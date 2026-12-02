@@ -116,3 +116,15 @@ Decoded from Cashel, Shellybanks and Limerick (22 November 2026); written by `ca
 - Adding a product: copy a sheet or edge product of the same kind that refers to its classes (not the first of its class), give it a new name and CallidusID and its own colour, set its back reference, and append it to the list; raise the count. Each new product takes two object numbers, so the Room class and every room move on by two. The tail gets one more empty stock-roll list per product.
 - Names are in the Windows character set (cp1252).
 - Test T8 (Cashel P2 with five products added): sent 22 November 2026, results awaited.
+
+
+## Backgrounds with several sheets (December 2026)
+
+Decoded from Crean's Knockanean job, which holds two floors as two sheets side by side. After the 8-byte file header (uint32 100, uint32 sheet count):
+
+- The first sheet's block is in the template's header (100 bytes), then its 0x2c-byte record, then its image, then 4 bytes (`e8 03 00 00`).
+- Each later sheet starts with a fixed 92-byte block (`NEXT_SHEET` in `calback_writer.py`, taken from Crean's file), then its record, image and the same 4 bytes.
+- In every record, after the four extents (x-left, y-top, x-right, y-bottom at +8), the next 16 bytes at +0x18 hold the sheet's lower-left corner twice: (x-left, y-bottom, x-left, y-bottom). Zero for a sheet at the origin.
+- Sheets sit side by side in the job's coordinates: Knockanean's first floor runs from x = 84.0994 m, the ground floor's width. Rooms on the second sheet are offset by the same amount.
+
+`write_calback_sheets` rebuilds Crean's two-sheet file byte for byte from its two images and a one-sheet template (a fixture test). Callidus opening a file we wrote with two sheets still needs confirming by Crean.

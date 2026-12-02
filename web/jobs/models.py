@@ -65,6 +65,17 @@ class Project(models.Model):
         help_text="Never remove its drawings and files when tenders are cleaned up.",
     )
     files_removed_at = models.DateTimeField(null=True, blank=True)
+
+    class CallidusFiles(models.TextChoices):
+        PER_DRAWING = "per_drawing", "One Callidus file per drawing"
+        COMBINED = "combined", "One Callidus file for the whole tender, a sheet per drawing"
+
+    callidus_files = models.CharField(
+        "Callidus files", max_length=12, choices=CallidusFiles.choices, default=CallidusFiles.PER_DRAWING,
+        help_text="Crean's Knockanean job holds both floors in one Callidus file; Limerick has a file per floor.",
+    )
+    combined_output = models.FileField(upload_to="combined/", blank=True)
+    combined = models.JSONField(default=dict, blank=True)  # what went into it, when, or why it failed
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

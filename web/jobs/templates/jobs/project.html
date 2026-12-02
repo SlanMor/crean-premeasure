@@ -53,6 +53,24 @@
   </div>
 </div>
 
+{% if combined %}
+<div class="card">
+  <h2>The tender's Callidus file</h2>
+  <p class="muted">This tender is set to one Callidus file with a sheet per drawing, side by side, as Crean did on Knockanean. Each drawing keeps its own products and room checks. Change it in the tender's details.</p>
+  {% if combined.info.queued %}<p>Writing it now. Refresh in a minute.</p>
+  {% elif combined.info.error %}<p class="msg error">It could not be written: {{ combined.info.error }}</p>
+  {% elif project.combined_output %}
+  <p><a class="btn" href="{% url 'download_combined' project.pk %}">Download the tender's Callidus file</a>
+  {{ combined.info.sheets|length }} sheet{{ combined.info.sheets|length|pluralize }}, {{ combined.info.rooms }} rooms, {{ combined.info.area_m2 }} m², written {{ combined.info.at|slice:":10" }}.</p>
+  <p class="muted">Sheets in order: {{ combined.info.sheets|join:", " }}.</p>
+  {% if combined.stale %}<p class="note">A drawing has been written again or added since. Write the tender's file again to bring it up to date.</p>{% endif %}
+  {% endif %}
+  {% if combined.waiting %}<p class="muted">Not written yet, so not in the file: {% for pm in combined.waiting %}{{ pm.title }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+  {% if combined.done %}<form method="post" action="{% url 'write_combined' project.pk %}">{% csrf_token %}<button class="btn{% if project.combined_output and not combined.stale %} secondary{% endif %}">{% if project.combined_output %}Write it again{% else %}Write the tender's Callidus file{% endif %} ({{ combined.done|length }} sheet{{ combined.done|length|pluralize }})</button></form>
+  {% else %}<p>Write the drawings first; their files are combined into one.</p>{% endif %}
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Finishes schedule</h2>
   {% if schedule %}

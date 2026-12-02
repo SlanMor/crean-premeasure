@@ -294,6 +294,30 @@ class FlowTest(TestCase):
         job = self.read_job(self.zip_of(drawings[0]), drawings[0])
         self.assertEqual(sum(r.material.name == neptune.name for r in job.rooms), 2)
 
+        # the same two written drawings as one Callidus file for the tender, a sheet each
+        self.assertNotContains(self.client.get(reverse("project", args=[self.project.pk])), "The tender's Callidus file")
+        self.project.callidus_files = Project.CallidusFiles.COMBINED
+        self.project.save()
+        page = self.client.get(reverse("project", args=[self.project.pk]))
+        self.assertContains(page, "Write the tender's Callidus file (2 sheets)")
+        self.assertContains(page, first.title)  # read but not written: left out, and said so
+        self.client.post(reverse("write_combined", args=[self.project.pk]))
+        self.project.refresh_from_db()
+        self.assertNotIn("error", self.project.combined)
+        self.assertEqual(len(self.project.combined["sheets"]), 2)
+        body = b"".join(self.client.get(reverse("download_combined", args=[self.project.pk])).streaming_content)
+        out = Path(tempfile.mkdtemp(dir=self.media))
+        zipfile.ZipFile(io.BytesIO(body)).extractall(out)
+        from premeasure_engine.callidus import read_est
+        from premeasure_engine.callidus.calback_reader import read_calback
+
+        combined = read_est(next(out.rglob("*.est")))
+        self.assertEqual(len(combined.rooms), 2 * len(job.rooms))
+        sheets = read_calback(next(out.rglob("*.CalBack"))).sheets
+        self.assertEqual(len(sheets), 2)
+        self.assertAlmostEqual(sheets[1].x_left, sheets[0].x_right, places=3)
+        self.assertEqual(len(list(out.rglob("*review.csv"))), 2)
+
     def test_write_refuses_a_product_not_in_the_list(self):
         drawing = Upload.objects.create(project=self.project, kind=Upload.Kind.DRAWING,
                                         file=self.upload(CASHEL / "finishes-P2.pdf"))

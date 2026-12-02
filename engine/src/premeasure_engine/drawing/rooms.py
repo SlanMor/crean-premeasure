@@ -39,11 +39,14 @@ CELL = 1.0  # metres, for the visibility pass
 CLOSE = 0.02  # joins pieces of one fill split by hairline gaps (metres)
 STRIP_TEST = 0.03  # a fill that mostly vanishes when shrunk by this is a strip
 MIN_ROOM = 0.2  # m2
+SMALL_UNTAGGED = 2.0  # m2: a piece this small in a legend colour (an inlay, a colour band) needs no room tag
+#                       Knockanean: 40 of 83 flagged rooms were such pieces, 29 m2 in all
 MAX_FURNITURE_HOLE = 2.0  # m2: holes smaller than this (furniture, symbols) are floor
 SEAL = 1.0  # metres: closes doors and entrances when finding the building outline
 BLACK: Colour = (0, 0, 0)
 STAIRS = re.compile(r"\bstair", re.I)
-CODE = re.compile(r"^(?=.{3,14}$)(?=.*\d)(?=.*[A-Z])[A-Z0-9]+(?:[-.][A-Z0-9]+){0,3}$")
+CODE = re.compile(r"^(?=.{3,14}$)(?=.*\d)(?=.*[A-Z])[A-Z0-9]+(?:[-.][A-Z0-9]+){0,3}$"
+                  r"|^\d{1,3}-\d{2,4}$")  # or level-number, all digits (Knockanean: 00-01, 01-21)
 AREA_TEXT = re.compile(r"\d\s*m(²|2)\b|^\d+(\.\d+)?$", re.I)
 
 
@@ -199,7 +202,35 @@ def _classify_colour(col: Colour, g, legend: Legend, hatch: _Hatch) -> tuple[Leg
             best = min(filled, key=lambda e: sum((a - b) ** 2 for a, b in zip(e.fill, col)))
             others = ", ".join(e.code for e in match if e is not best)
             return best, f"legend hatch shared with {others}; chosen by nearest fill colour"
+    # a shade off one legend colour (Knockanean L00: the plan's grey is 3.8 from
+    # Colour Option 01's swatch, ΔE in Lab). A hatched swatch is only a candidate
+    # if its hatch is in the area too.
+    near = []
+    for e in floors:
+        if not e.fill or e.fill == WHITE or _delta_e(e.fill, col) > NEAR_DE:
+            continue
+        if e.hatch and e.hatch[0] != BLACK and found.get(e.hatch[0], 0) < 5:
+            continue
+        near.append(e)
+    if len(near) == 1:
+        return near[0], "near colour"
     return None, "colour not in legend"
+
+
+NEAR_DE = 5.0  # ΔE (CIE Lab): a fill this close to exactly one legend colour is that finish, a shade off.
+#                Cashel's unexplained off-white is 7.1 from its nearest swatch and stays unmeasured.
+
+
+def _lab(c: Colour):
+    import cv2
+    import numpy as np
+
+    L, a, b = cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2LAB)[0, 0].astype(float)
+    return L * 100 / 255, a - 128, b - 128
+
+
+def _delta_e(c1: Colour, c2: Colour) -> float:
+    return sum((x - y) ** 2 for x, y in zip(_lab(c1), _lab(c2))) ** 0.5
 
 
 _SHARED: dict[tuple[str, ...], LegendEntry] = {}
@@ -326,6 +357,11 @@ def find_rooms(
                        "check it against the finishes schedule")
                 report.setdefault("shared_colours", {})[entry.code] = round(
                     report.get("shared_colours", {}).get(entry.code, 0) + p.area, 2)
+            elif why == "near colour":
+                r.flag(f"the fill colour {col} is close to {entry.code}'s in the legend but not the same: "
+                       "check the finish")
+                report.setdefault("near_colours", {})[entry.code] = round(
+                    report.get("near_colours", {}).get(entry.code, 0) + p.area, 2)
             elif why != "legend fill":
                 r.flag(f"finish matched by its hatch ({why}); the fill colour {col} differs from the legend")
             rooms.append(r)
@@ -377,7 +413,7 @@ def find_rooms(
     # 7. room tags
     _attach_tags(dwg, rooms, legend)
     for r in rooms:
-        if not r.codes:
+        if not r.codes and not (r.area < SMALL_UNTAGGED and r.source == "fill" and r.reasons == []):
             r.flag("no room tag inside")
         if any(STAIRS.search(n) for n in r.names):
             # plan area of a stair is not what is laid: flights go as treads and risers

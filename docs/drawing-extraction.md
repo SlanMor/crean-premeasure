@@ -103,3 +103,21 @@ The main contractor's schedule (5 pages, July 2026) is read as a table: the room
 
 - P3: 684 m2 of shared-colour rooms settled. With the products the platform suggests, no room ends up on a different product from Crean's own job. Two corridors are flagged: their row quotes Eternity 3866 and "Neptune 3358" (3358 is Petrol's number), a genuine query.
 - P2: nothing to settle, and 1,157 m2 flagged where the schedule names another finish. That is the gap first seen between P2 and Crean's price.
+
+## Knockanean NS (OPW), Crean's test pack, 2 December 2026
+
+Two A1 sheets at 1:100 (ground and first floor), architect's PDF exports. Crean measured both floors into one Callidus job, one sheet each, in two hours. Their products are named by the NBS clause the legend quotes ("M50/150/FT-02 Noraplan Stone 2mm"), with the seven colour options of M50/150/FT-01 as seven products ("M50/150/FT01 01" to "07").
+
+What the test changed:
+
+- Room numbers made only of digits (00-01, 01-21) are read as room tags. Before, no room on either sheet had a tag.
+- A fill a shade off exactly one legend colour (ΔE in Lab within 5) is that finish, flagged. The ground floor's main grey is 3.8 from Colour Option 01's swatch and 2.7 from a hatched swatch whose hatch is not there; 540 m2 was left unmeasured before. Cashel's unexplained off-white is 7.1 from its nearest swatch and stays out.
+- Products are matched on the specification clause both quote, and colour options under a clause pair with the product numbered the same. Every finish gets the right suggestion except the epoxy paint, which is not Crean's.
+- A piece under 2 m2 in a legend colour with no tag (inlays, colour bands) is no longer flagged: 40 of 83 flagged rooms were such pieces.
+
+Against Crean's job, floor by floor: ground 96.7% of Crean's floor inside ours (we measure 1,044 m2 to their 1,011 m2), first 93.6% (783 m2 to 831 m2). Totals by product are within a few m2 except where noted.
+
+- Crean measure the floor under fixtures along classroom walls (their rule on this tender: floor runs under). The fill stops at the fixture, so each classroom comes out 3 to 6% small. Not yet applied.
+- About 52 m2 on the ground floor (GP lobby, store, servery, accessible WC) Crean drew with no product: outside their scope. The platform has no way to mark a room as not in scope yet.
+- Corridors, stairs and small rooms in one continuous fill come out as one area; Crean split them at each room ("split at each room tag").
+- A few small blue pieces read as M50/150/FT-02 (their exact fill) Crean priced as Colour Option 03.

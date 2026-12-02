@@ -270,6 +270,60 @@ def background_template(pm: Premeasure) -> Path:
     )
 
 
+def combined_ready(project) -> tuple[list[Premeasure], list[Premeasure]]:
+    """The tender's current drawings in sheet order: those written (in), and those not yet (waiting)."""
+    from .tender import natural
+
+    drawings = sorted(project.current_drawings().select_related("drawing", "starter"),
+                      key=lambda pm: natural(pm.title))
+    done = [pm for pm in drawings if pm.output and pm.status == Premeasure.Status.DONE]
+    return done, [pm for pm in drawings if pm not in done]
+
+
+def write_combined_job(project_pk: int) -> None:
+    """One Callidus job for the tender, a sheet per written drawing, each with
+    its own products and room checks (Crean's Knockanean job)."""
+    from django.utils import timezone
+    from premeasure_engine.premeasure import Part, apply_checks, write_combined
+
+    from .models import Project
+
+    project = Project.objects.get(pk=project_pk)
+    try:
+        drawings, waiting = combined_ready(project)
+        if not drawings:
+            raise ValueError("No drawing has been written yet. Write the drawings first.")
+        job = _job(drawings[0])
+        chosen, parts = [], []
+        for pm in drawings:
+            chosen += list(pm.finish_products.values()) + list(pm.skirting_products.values())
+            a, _ = apply_checks(_analysis(pm), {c.room_id: c.decision for c in pm.checks.all()})
+            parts.append(Part(a, pm.finish_products, pm.skirting_products, pm.title))
+        new, problems = new_products_for(chosen, job)
+        if problems:
+            raise ValueError("; ".join(problems))
+        name = safe_name(f"{project.code} {project.name}".strip())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = write_combined(parts, job.est, background_template(drawings[0]), Path(tmp) / name, name,
+                                 new_products=new, wastage=wastage_for(project, chosen))
+            zpath = Path(tmp) / f"{name}.zip"
+            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+                for p in (out.est, out.calback, out.review, *out.more_reviews, out.quantities, out.readme):
+                    z.write(p, f"{name}/{p.name}")
+            if project.combined_output:
+                project.combined_output.delete(save=False)
+            with zpath.open("rb") as f:
+                project.combined_output.save(f"{project.pk}-{zpath.name}", File(f), save=False)
+        project.combined = {
+            "sheets": [pm.title for pm in drawings], "waiting": [pm.title for pm in waiting],
+            "rooms": out.written, "area_m2": out.written_m2, "built_on": job.label,
+            "at": timezone.now().isoformat(),
+        }
+    except Exception as exc:
+        project.combined = {"error": f"{type(exc).__name__}: {exc}", "at": timezone.now().isoformat()}
+    project.save(update_fields=["combined", "combined_output"])
+
+
 def write_premeasure(pk: int) -> None:
     from django.utils import timezone
     from premeasure_engine.premeasure import render_preview, write_outputs

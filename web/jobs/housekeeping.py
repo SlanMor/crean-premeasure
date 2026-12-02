@@ -98,8 +98,12 @@ def delete_project_files(project: Project, by=None, reason: str = "by hand") -> 
         if not up.premeasures.exists() and not up.premeasures_started.exists():
             freed += _drop(up.file)
             up.delete()
+    if project.combined_output:
+        freed += _drop(project.combined_output)
+        project.combined_output = None
+        project.combined = {}
     project.files_removed_at = timezone.now()
-    project.save(update_fields=["files_removed_at"])
+    project.save(update_fields=["files_removed_at", "combined_output", "combined"])
     DeletionLog.objects.create(what=f"Files of tender {project.code} {project.name}", reason=reason,
                                bytes_freed=freed, by=by)
     return freed
@@ -206,7 +210,7 @@ def cleanup(now=None) -> int:
 
 def project_bytes(project: Project) -> int:
     n = sum(premeasure_bytes(pm) for pm in project.premeasures.all())
-    return n + sum(_size(u.file) for u in project.uploads.all())
+    return n + sum(_size(u.file) for u in project.uploads.all()) + _size(project.combined_output)
 
 
 def folder_bytes(path: Path) -> int:

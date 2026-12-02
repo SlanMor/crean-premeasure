@@ -58,12 +58,13 @@ class ProjectForm(forms.ModelForm):
 
     class Meta:
         model = Project
-        fields = ["code", "name", "site", "due", "notes", "keep_files"]
+        fields = ["code", "name", "site", "due", "notes", "callidus_files", "keep_files"]
         widgets = {"notes": forms.Textarea(attrs={"rows": 3}), "due": forms.DateInput(attrs={"type": "date"})}
         labels = {"code": "Project ID", "name": "Project name"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["callidus_files"].required = False  # forms that leave it out keep one file per drawing
         for field, _ in self.PICKERS:
             co = getattr(self.instance, field, None) if self.instance.pk else None
             if co is not None:
@@ -71,6 +72,8 @@ class ProjectForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        if not data.get("callidus_files"):
+            data["callidus_files"] = self.instance.callidus_files or Project.CallidusFiles.PER_DRAWING
         for field, kind in self.PICKERS:
             choice, typed = data.get(field) or "", (data.get(f"{field}_new") or "").strip()
             if choice == NEW and not typed:
