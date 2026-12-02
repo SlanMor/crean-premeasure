@@ -41,14 +41,59 @@ def _norm(code: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", code.upper())
 
 
+SPEC = re.compile(r"\b([A-Z]\d{2}/\d{2,3}(?:/[A-Z]{1,3}-?\d{1,3})?)\b")
+OPTION = re.compile(r"\bOPTION\s*0*(\d{1,2})\b")
+
+
+def spec_ref(text: str) -> str | None:
+    """The specification clause a description or product name starts from
+    (NBS style: M50/150/FT-02, N10/300), with dashes dropped (FT-01 = FT01)."""
+    m = SPEC.search(text.upper())
+    return m.group(1).replace("-", "") if m else None
+
+
+def _by_spec(entries, material_names: list[str]) -> dict[str, tuple[str, str]]:
+    """Legend finish -> product, where both name the same specification clause
+    (Knockanean: "M50/150/FT-02 Noraplan Stone..." and Crean's "M50/150/FT-02
+    Noraplan Stone 2mm"). Colour options listed under a clause ("Colour Option
+    03") take that clause, and pair with the product numbered the same
+    ("M50/150/FT01 03 ..."). Only a single match counts."""
+    products: dict[str, list[str]] = {}
+    for name in material_names:
+        ref = spec_ref(name)
+        if ref:
+            products.setdefault(ref, []).append(name)
+    out, last = {}, None
+    for e in sorted(entries, key=lambda e: e.number):
+        ref = spec_ref(e.description)
+        option = OPTION.search(e.description.upper())
+        if ref is None and option and last:
+            ref = last
+        if ref is None:
+            continue
+        last = ref
+        hits = products.get(ref, [])
+        if option and len(hits) > 1:
+            n = int(option.group(1))
+            hits = [h for h in hits if re.match(rf"\s*0*{n}\b", SPEC.split(h.upper(), 1)[-1])]
+        if len(hits) == 1:
+            out[e.code] = (hits[0], ref + (f" option {int(option.group(1)):02d}" if option else ""))
+    return out
+
+
 def suggest_materials(entries, material_names: list[str]) -> list[Suggestion]:
     out = []
+    spec = _by_spec(entries, material_names)
     siblings: dict[str, list[tuple[str, set[str]]]] = {}
     for e in entries:
         b = _norm(e.code.split(" (")[0])
         siblings.setdefault(b, []).append((e.code, _tokens(e.description)[1]))
     all_codes = set().union(*(_tokens(e.description)[0] for e in entries)) if entries else set()
     for e in entries:
+        if e.code in spec:
+            name, why = spec[e.code]
+            out.append(Suggestion(e.code, name, 10.0, f"same specification clause {why}"))
+            continue
         codes, words = _tokens(e.description)
         base = _norm(e.code.split(" (")[0])
         shared = len(siblings.get(base, [])) > 1
