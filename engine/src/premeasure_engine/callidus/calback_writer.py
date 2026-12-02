@@ -143,6 +143,61 @@ def write_calback(
     return out
 
 
+# What Callidus writes between one sheet's image and the next sheet's record
+# (after the 4-byte trailer that follows every image), taken from Crean's own
+# two-sheet job (Knockanean NS, December 2026). The first sheet's equivalent
+# is in the template's header, 8 bytes longer.
+NEXT_SHEET = bytes.fromhex(
+    "000000000000000000000000000000000000000001000000000000000000803f0100000000010000"
+    "0001000000010000000000000000000000000000000000000000000000000000000000e8030000e803"
+    "0000000000000000000000"
+)
+
+
+def write_calback_sheets(
+    template: str | Path,
+    out: str | Path,
+    sheets: list[tuple[bytes, tuple[float, float, float, float]]],
+) -> Path:
+    """Write a .CalBack holding several sheets, as Callidus does when a job
+    has more than one drawing: each sheet a (tiff, extents) pair, laid side by
+    side in the job's coordinates. The template is a one-sheet .CalBack.
+
+    Each sheet's record also carries its lower-left corner twice, after the
+    extents (zero for the first sheet)."""
+    if len(sheets) == 1:
+        return write_calback(template, out, *sheets[0])
+    template = Path(template)
+    tpl = read_calback(template)
+    if len(tpl.sheets) != 1:
+        raise ValueError("template must have exactly one sheet")
+    data = template.read_bytes()
+    first = tpl.sheets[0]
+    rec_at = first.tiff_offset - _RECORD
+    trailer = data[first.tiff_offset + first.tiff_length:]
+    if len(trailer) != 4:
+        raise ValueError("unexpected template: the image should be followed by 4 bytes")
+
+    def record(base: bytes, tiff: bytes, ext) -> bytes:
+        rec = bytearray(base)
+        struct.pack_into("<ffff", rec, 8, *ext)
+        struct.pack_into("<ffff", rec, 0x18, ext[0], ext[3], ext[0], ext[3])
+        struct.pack_into("<I", rec, 0x28, len(tiff))
+        return bytes(rec)
+
+    head = bytearray(data[:rec_at])
+    struct.pack_into("<I", head, 4, len(sheets))
+    base = data[rec_at:first.tiff_offset]
+    out_bytes = bytearray(head)
+    for i, (tiff, ext) in enumerate(sheets):
+        if i:
+            out_bytes += NEXT_SHEET
+        out_bytes += record(base, tiff, ext) + tiff + trailer
+    out = Path(out)
+    out.write_bytes(bytes(out_bytes))
+    return out
+
+
 def sheet_extents(width_px: int, height_px: int, dpi: int, scale: float) -> tuple[float, float, float, float]:
     """Sheet extents in metres: the bottom edge is y = 0, the top is negative."""
     w = width_px / dpi * MM_PER_INCH * scale / 1000
